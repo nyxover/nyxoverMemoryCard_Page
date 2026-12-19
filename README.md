@@ -41,7 +41,7 @@ La propagation peut prendre quelques heures.
 - Tri ensuite par mise à jour récente (`pushed_at`), pagination API au-delà de 100 dépôts.
 - Détail : description (ou texte par défaut), langage, topics, étoiles, lien démo/homepage si renseignée, plus lien GitHub.
 - En cas de limite API GitHub, le dernier cache navigateur est réutilisé ; sans cache, un message d'erreur propre s'affiche.
-- `STATIC_ITEMS` au début du script ajoute des entrées fixes à la fin (Contact). Remplacer `TON_EMAIL@exemple.fr` par une vraie adresse.
+- `STATIC_ITEMS` au début du script ajoute des entrées fixes à la fin (Contact). Le bouton Écrire ouvre `mailto:nyxover@proton.me`.
 
 ## Lancer en local
 
