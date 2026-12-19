@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NYXOVER — Outils</title>
-<meta name="description" content="Outils et applications de NYXOVER.">
+<meta name="description" content="Tous les dépôts publics GitHub de NYXOVER, en menu carte mémoire.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
@@ -115,6 +115,12 @@ body{
   box-shadow:inset -5px -5px 0 rgba(0,0,0,.32),inset 5px 5px 0 rgba(255,255,255,.35);
 }
 .cell.sel .icon{animation:bob .8s steps(2) infinite}
+.badge{
+  position:absolute;top:4px;left:4px;z-index:1;
+  font-family:var(--pixel);font-size:6px;line-height:1.6;
+  background:var(--orange);color:#000;padding:2px 4px;
+}
+.badge.dim{background:#444;color:#ccc}
 @keyframes bob{50%{transform:translateY(-4px)}}
 
 .bar{
@@ -184,17 +190,17 @@ body{
 </section>
 
 <!-- MENU -->
-<main id="menu" aria-label="Menu des outils">
+<main id="menu" aria-label="Menu des dépôts publics">
   <div class="card">
     <header class="head">
       <div class="mc">
         <span class="mc-label">MEMORY<br>CARD<br>SLOT</span>
         <span class="slot">1</span>
       </div>
-      <div class="brand-s">NYXOVER · Mes outils</div>
+      <div class="brand-s">NYXOVER · Mes dépôts publics</div>
     </header>
     <div class="panel">
-      <div class="grid" id="grid" aria-label="Outils"></div>
+      <div class="grid" id="grid" aria-label="Dépôts publics"></div>
     </div>
     <div class="bar">
       <span id="selName"></span>
@@ -217,6 +223,7 @@ body{
       <div class="tags" id="dTags"></div>
       <div class="actions">
         <a class="btn" id="dLink" hidden></a>
+        <a class="btn" id="dRepoLink" hidden>Voir sur GitHub</a>
         <span class="esc">Échap pour revenir</span>
       </div>
     </div>
@@ -226,15 +233,16 @@ body{
 <script>
 /* ==========================================================
    RÉGLAGES
-   - GH_USER : ton compte GitHub. Les dépôts publics sont lus à chaque visite.
-   - GH_EXCLUDE : dépôts à masquer (ajoute 'cv' ou d'autres si besoin).
-   - GH_TOPIC : si non vide, n'affiche que les dépôts portant ce topic
-     (ex. 'tool'). Utile pour contrôler ce qui apparaît.
+   - GH_USER : ton compte GitHub. TOUS ses dépôts publics sont lus à chaque visite.
+   - GH_TOPIC : les dépôts portant ce topic sont mis en avant en tête de grille
+     avec un badge « OUTIL », puis tous les autres dépôts publics suivent,
+     sans doublon. Tri : mise à jour récente d'abord (pushed_at).
+   - Les forks et dépôts archivés sont affichés aussi, avec un badge.
    - GH_CACHE_MIN : durée du cache dans le navigateur, en minutes.
-   - STATIC_ITEMS : entrées fixes à ajouter (ex. un APK à télécharger).
+     En cas d'erreur API (ex. limite GitHub), le dernier cache est réutilisé.
+   - STATIC_ITEMS : entrées fixes ajoutées à la fin (ex. Contact).
    ========================================================== */
 const GH_USER = 'nyxover';
-const GH_EXCLUDE = ['tools', 'cv', 'nyxover.github.io'];
 const GH_TOPIC = 'nyxoverlab';
 const GH_CACHE_MIN = 30;
 
@@ -251,7 +259,7 @@ let ITEMS = STATIC_ITEMS.slice();
 /* ---------- Helpers ---------- */
 const $ = id => document.getElementById(id);
 const intro = $('intro'), menu = $('menu'), grid = $('grid'), detail = $('detail'), win = $('win');
-const dIcon = $('dIcon'), dTitle = $('dTitle'), dBody = $('dBody'), dTags = $('dTags'), dLink = $('dLink');
+const dIcon = $('dIcon'), dTitle = $('dTitle'), dBody = $('dBody'), dTags = $('dTags'), dLink = $('dLink'), dRepoLink = $('dRepoLink');
 const selName = $('selName'), counter = $('counter'), statusEl = $('status');
 
 let sel = 0, introDone = false, detailOpen = false, touched = false;
@@ -262,24 +270,34 @@ function cols(){
 
 /* ---------- Dépôts GitHub ---------- */
 async function loadRepos(){
-  const KEY = 'gh-topic-' + GH_USER + '-' + GH_TOPIC;
-  try {
-    const cached = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (cached && Date.now() - cached.t < GH_CACHE_MIN * 60000) return cached.data;
-  } catch (e) {}
+  const KEY = 'gh-repos-all-' + GH_USER + '-v2';
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+  if (cached && Date.now() - cached.t < GH_CACHE_MIN * 60000) return { data: cached.data, stale: false };
 
-  // Recherche GitHub : seulement tes dépôts publics portant le topic, sans forks ni archives
-  const q = `topic:${GH_TOPIC} user:${GH_USER} fork:false archived:false`;
-  const res = await fetch(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=updated&per_page=100`, {
-    headers: { Accept: 'application/vnd.github+json' }
-  });
-  if (!res.ok) throw new Error('GitHub ' + res.status);
-  const data = (await res.json()).items || [];
-  // on ne garde pas un résultat vide en cache : un topic ajouté à l'instant apparaîtra à la visite suivante
-  if (data.length){
-    try { localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), data })); } catch (e) {}
+  try {
+    // Tous les dépôts publics du compte, page par page (100 max par page)
+    const data = [];
+    for (let page = 1; ; page++){
+      const res = await fetch(`https://api.github.com/users/${GH_USER}/repos?type=owner&sort=pushed&direction=desc&per_page=100&page=${page}`, {
+        headers: { Accept: 'application/vnd.github+json' }
+      });
+      if (res.status === 403 || res.status === 429) throw new Error('limite GitHub atteinte, réessaie dans quelques minutes');
+      if (!res.ok) throw new Error('GitHub ' + res.status);
+      const batch = await res.json();
+      if (!Array.isArray(batch)) throw new Error('réponse GitHub inattendue');
+      data.push(...batch);
+      if (batch.length < 100) break;
+    }
+    if (data.length){
+      try { localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), data })); } catch (e) {}
+    }
+    return { data, stale: false };
+  } catch (err) {
+    // Erreur API ou réseau : on réutilise le dernier cache connu plutôt qu'une grille vide
+    if (cached && cached.data && cached.data.length) return { data: cached.data, stale: true, error: err };
+    throw err;
   }
-  return data;
 }
 
 function monogram(name){
@@ -297,9 +315,13 @@ function hashColor(s){
 function repoToItem(r){
   const updated = new Date(r.pushed_at).toLocaleDateString('fr-FR');
   const desc = r.description || 'Pas de description pour le moment.';
+  const isTool = (r.topics || []).includes(GH_TOPIC);
   const tags = [];
+  if (isTool) tags.push('OUTIL');
+  if (r.fork) tags.push('FORK');
+  if (r.archived) tags.push('ARCHIVÉ');
   if (r.language) tags.push(r.language);
-  tags.push(...(r.topics || []));
+  tags.push(...(r.topics || []).filter(t => t !== GH_TOPIC));
   if (r.stargazers_count) tags.push('★ ' + r.stargazers_count);
 
   const hasSite = !!(r.homepage || r.has_pages);
@@ -310,17 +332,26 @@ function repoToItem(r){
     icon: monogram(r.name),
     color: hashColor(r.name),
     type: 'tool',
+    badge: isTool ? 'OUTIL' : (r.archived ? 'ARCHIVÉ' : (r.fork ? 'FORK' : null)),
+    badgeDim: !isTool,
     body: [desc, `Dernière mise à jour : ${updated}.`],
     tags: tags.slice(0, 6),
     url,
-    linkLabel: hasSite ? "Ouvrir l'outil" : 'Voir sur GitHub'
+    repoUrl: hasSite ? r.html_url : null,
+    linkLabel: hasSite ? "Ouvrir l'outil / la démo" : 'Voir sur GitHub'
   };
 }
 
 function toItems(repos){
+  const seen = new Set();
   return repos
-    .filter(r => !r.fork && !r.archived && !r.private && !GH_EXCLUDE.includes(r.name))
-    .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at))
+    .filter(r => !r.private && !seen.has(r.id) && seen.add(r.id))
+    .sort((a, b) => {
+      // Outils tagués en tête, puis mise à jour récente d'abord
+      const ta = (a.topics || []).includes(GH_TOPIC) ? 0 : 1;
+      const tb = (b.topics || []).includes(GH_TOPIC) ? 0 : 1;
+      return ta - tb || new Date(b.pushed_at) - new Date(a.pushed_at);
+    })
     .map(repoToItem);
 }
 
@@ -338,6 +369,12 @@ function build(){
       ic.style.setProperty('--c', it.color);
       ic.textContent = it.icon;
       cell.appendChild(ic);
+      if (it.badge){
+        const b = document.createElement('span');
+        b.className = 'badge' + (it.badgeDim ? ' dim' : '');
+        b.textContent = it.badge;
+        cell.appendChild(b);
+      }
       cell.addEventListener('mouseenter', () => { touched = true; select(i); });
       cell.addEventListener('click', () => { select(i); open(i); });
     }
@@ -383,6 +420,14 @@ function open(i){
     dLink.hidden = false;
   } else {
     dLink.hidden = true;
+  }
+  if (it.repoUrl){
+    dRepoLink.href = it.repoUrl;
+    dRepoLink.target = '_blank';
+    dRepoLink.rel = 'noopener';
+    dRepoLink.hidden = false;
+  } else {
+    dRepoLink.hidden = true;
   }
   detail.classList.add('open');
   detail.setAttribute('aria-hidden', 'false');
@@ -552,13 +597,16 @@ select(0);
 statusEl.textContent = 'Chargement des dépôts GitHub…';
 
 loadRepos()
-  .then(repos => {
+  .then(({ data, stale }) => {
     const keep = touched ? ITEMS[sel]?.name : null;
-    ITEMS = [...toItems(repos), ...STATIC_ITEMS];
+    const items = toItems(data);
+    ITEMS = [...items, ...STATIC_ITEMS];
     const idx = Math.max(0, ITEMS.findIndex(it => it.name === keep));
     build();
     select(idx);
-    statusEl.textContent = repos.length ? '' : `Aucun dépôt public avec le topic « ${GH_TOPIC} » pour le moment.`;
+    statusEl.textContent = items.length
+      ? items.length + ' dépôts publics · outils en tête, puis mise à jour récente' + (stale ? ' · liste en cache (GitHub injoignable)' : '')
+      : 'Aucun dépôt public pour le moment.';
   })
   .catch(err => {
     console.warn('Dépôts GitHub indisponibles :', err);
