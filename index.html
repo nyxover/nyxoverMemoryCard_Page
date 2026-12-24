@@ -108,12 +108,22 @@ body{
 @keyframes blink-o{50%{outline-color:#ffd9a8}}
 
 .icon{
+  position:relative;overflow:hidden;
   width:60%;aspect-ratio:1/1;background:var(--c,#888);
   display:grid;place-items:center;
   font-family:var(--pixel);font-size:clamp(11px,1.8vw,18px);color:#fff;
   text-shadow:2px 2px 0 rgba(0,0,0,.45);
   box-shadow:inset -5px -5px 0 rgba(0,0,0,.32),inset 5px 5px 0 rgba(255,255,255,.35);
 }
+/* Favicon du projet quand il existe, initiales en repli sinon.
+   Fond clair neutre : les favicons noirs/transparents (ex. rockOnyx) restent lisibles. */
+.icon.has-favicon{background:#e9e9e9}
+.icon.has-favicon .mono{visibility:hidden}
+.icon img.favicon{
+  position:absolute;inset:9%;width:82%;height:82%;
+  object-fit:contain;opacity:0;pointer-events:none;
+}
+.icon.has-favicon img.favicon{opacity:1}
 .cell.sel .icon{animation:bob .8s steps(2) infinite}
 .badge{
   position:absolute;top:4px;left:4px;z-index:1;
@@ -357,6 +367,57 @@ function cleanMarkdown(t){
     .trim();
 }
 
+/* Favicons candidats d'un projet, dans l'ordre : favicon du site du projet
+   (homepage ou GitHub Page), puis favicon à la racine du dépôt.
+   Aucun trouvé ou erreur de chargement = initiales, sans icône cassée. */
+function faviconCandidates(r, siteUrl){
+  const out = [];
+  const add = u => { if (u && !out.includes(u)) out.push(u); };
+  const files = ['favicon.svg', 'favicon.png', 'favicon.ico'];
+  if (siteUrl){
+    try {
+      const base = new URL(siteUrl);
+      if (base.protocol === 'http:' || base.protocol === 'https:'){
+        const dir = base.pathname.endsWith('/')
+          ? base.pathname
+          : base.pathname.slice(0, base.pathname.lastIndexOf('/') + 1);
+        for (const f of files) add(base.origin + dir + f);
+        if (dir !== '/') for (const f of files) add(base.origin + '/' + f);
+      }
+    } catch (e) {}
+  }
+  const branch = r.default_branch || 'main';
+  for (const f of ['favicon.svg', 'favicon.ico'])
+    add(`https://raw.githubusercontent.com/${GH_USER}/${r.name}/${branch}/${f}`);
+  return out;
+}
+
+/* Remplit un carré .icon : initiales d'abord, favicon par-dessus dès qu'il charge. */
+function renderIcon(el, it){
+  el.classList.remove('has-favicon');
+  const mono = document.createElement('span');
+  mono.className = 'mono';
+  mono.textContent = it.icon;
+  el.replaceChildren(mono);
+  const candidates = it.favicons || [];
+  if (!candidates.length) return;
+  const img = document.createElement('img');
+  img.className = 'favicon';
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  let i = 0;
+  img.onload = () => el.classList.add('has-favicon');
+  img.onerror = () => {
+    i++;
+    if (i < candidates.length) img.src = candidates[i];
+    else img.remove();
+  };
+  img.src = candidates[0];
+  el.appendChild(img);
+}
+
 function repoToItem(r){
   const updated = new Date(r.pushed_at).toLocaleDateString('fr-FR');
   const desc = cleanMarkdown(r.description) || 'Pas de description pour le moment.';
@@ -369,12 +430,16 @@ function repoToItem(r){
   tags.push(...(r.topics || []).filter(t => t !== GH_TOPIC));
   if (r.stargazers_count) tags.push('★ ' + r.stargazers_count);
 
-  const hasSite = !!(r.homepage || r.has_pages);
-  const url = r.homepage || (r.has_pages ? `https://${GH_USER}.github.io/${r.name}/` : r.html_url);
+  const homepage = r.homepage
+    ? (/^https?:\/\//i.test(r.homepage) ? r.homepage : 'https://' + r.homepage)
+    : null;
+  const hasSite = !!(homepage || r.has_pages);
+  const url = homepage || (r.has_pages ? `https://${GH_USER}.github.io/${r.name}/` : r.html_url);
 
   return {
     name: r.name,
     icon: monogram(r.name),
+    favicons: faviconCandidates(r, hasSite ? url : null),
     color: hashColor(r.name),
     type: 'tool',
     badge: isTool ? 'OUTIL' : (r.archived ? 'ARCHIVÉ' : (r.fork ? 'FORK' : null)),
@@ -412,7 +477,7 @@ function build(){
       const ic = document.createElement('div');
       ic.className = 'icon';
       ic.style.setProperty('--c', it.color);
-      ic.textContent = it.icon;
+      renderIcon(ic, it);
       cell.appendChild(ic);
       if (it.badge){
         const b = document.createElement('span');
@@ -448,7 +513,7 @@ function open(i){
   const it = ITEMS[i];
   if (!it) return;
   dIcon.style.setProperty('--c', it.color);
-  dIcon.textContent = it.icon;
+  renderIcon(dIcon, it);
   dTitle.textContent = it.name;
   dBody.replaceChildren(...(it.body || [it.desc]).map(t => {
     const p = document.createElement('p'); p.textContent = t; return p;
